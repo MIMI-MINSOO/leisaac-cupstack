@@ -200,12 +200,14 @@ def main():  # noqa: C901
                 env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
         else:
             if args_cli.resume:
-                env_cfg.recorders.dataset_export_mode = EnhanceDatasetExportMode.EXPORT_ALL_RESUME
+                env_cfg.recorders.dataset_export_mode = EnhanceDatasetExportMode.EXPORT_SUCCEEDED_ONLY_RESUME
                 assert os.path.exists(
                     args_cli.dataset_file
                 ), "the dataset file does not exist, please don't use '--resume' if you want to record a new dataset"
             else:
-                env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_ALL
+                # only write episodes to disk that were marked successful with 'N'; episodes reset with 'R'
+                # are discarded instead of being written to the dataset file.
+                env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
                 assert not os.path.exists(
                     args_cli.dataset_file
                 ), "the dataset file already exists, please use '--resume' to resume recording"

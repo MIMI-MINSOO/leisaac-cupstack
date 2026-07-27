@@ -130,6 +130,29 @@ def preprocess_obs_dict(obs_dict: dict, model_type: str, language_instruction: s
         raise ValueError(f"Model type {model_type} not supported")
 
 
+_DEBUG_FRAME_DIR = "/workspace/isaaclab/source/leisaac/debug_camera_frames"
+_debug_frame_idx = 0
+
+
+def save_debug_camera_frames(obs_dict: dict, episode_count: int):
+    """Dump the raw camera observations the policy receives to PNG for visual debugging."""
+    import os
+
+    import numpy as np
+    from PIL import Image
+
+    global _debug_frame_idx
+    os.makedirs(_DEBUG_FRAME_DIR, exist_ok=True)
+    for key in ("front", "wrist"):
+        if key not in obs_dict:
+            continue
+        image = obs_dict[key][0].detach().cpu().numpy()
+        if np.issubdtype(image.dtype, np.floating):
+            image = (255 * image.clip(0, 1)).astype(np.uint8)
+        Image.fromarray(image).save(f"{_DEBUG_FRAME_DIR}/ep{episode_count}_{_debug_frame_idx:04d}_{key}.png")
+    _debug_frame_idx += 1
+
+
 def main():
     """Running lerobot teleoperation with leisaac manipulation environment."""
 
@@ -239,6 +262,7 @@ def main():
                     break
 
                 obs_dict = preprocess_obs_dict(obs_dict["policy"], model_type, args_cli.policy_language_instruction)
+                save_debug_camera_frames(obs_dict, episode_count)
                 actions = policy.get_action(obs_dict).to(env.device)
                 for i in range(min(args_cli.policy_action_horizon, actions.shape[0])):
                     action = actions[i, :, :]
