@@ -1,5 +1,13 @@
 # LeIsaac 🚀
 
+> 📌 **SO-101 CupStack VLA pipeline**: this fork's CupStack task + teleop/SFT/RL work is part of a
+> larger pipeline spanning multiple repos. Full docs & reproduction guide:
+> **[so101-vla-pipeline](https://github.com/MIMI-MINSOO/so101-vla-pipeline)**
+> Related: [IsaacLab](https://github.com/MIMI-MINSOO/IsaacLab) ·
+> [openpi](https://github.com/MIMI-MINSOO/openpi) ·
+> [Isaac-GR00T](https://github.com/MIMI-MINSOO/Isaac-GR00T) ·
+> [starVLA](https://github.com/MIMI-MINSOO/starVLA)
+
 https://github.com/user-attachments/assets/763acf27-d9a9-4163-8651-3ba0a6a185d7
 
 This repository provides teleoperation functionality in [IsaacLab](https://isaac-sim.github.io/IsaacLab/main/index.html) using the SO101Leader ([LeRobot](https://github.com/huggingface/lerobot)), including data collection, data conversion, and subsequent policy training.
