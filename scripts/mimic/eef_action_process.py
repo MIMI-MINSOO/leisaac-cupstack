@@ -51,7 +51,14 @@ def joint_action_to_ik(episode_data: EpisodeData) -> EpisodeData:
 
     action = episode_data.data["actions"]
     gripper_action = action[:, -1:]
-    new_actions = torch.cat([eef_state, gripper_action], dim=1)
+    # eef_state[t] is an observation, so under decimation=1 it reflects the pose achieved by
+    # action[t-1], not action[t] (verified empirically: obs/joint_pos_target[t] == actions[t-1]
+    # exactly). Pairing eef_state[t] with gripper_action[t] as done previously targeted "the pose
+    # already reached before this step" instead of "the pose action[t] actually produced", i.e.
+    # every IK target was one step stale. Shift eef_state by one so new_actions[t] uses
+    # eef_state[t+1] (the true result of original action[t]); this drops the last step, which has
+    # no recorded post-action observation to use as its target.
+    new_actions = torch.cat([eef_state[1:], gripper_action[:-1]], dim=1)
     episode_data.data["actions"] = new_actions
 
     return episode_data
