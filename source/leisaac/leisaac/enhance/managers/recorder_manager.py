@@ -42,9 +42,15 @@ class StreamingRecorderManager(RecorderManager):
         assert cfg.dataset_export_mode in [
             DatasetExportMode.EXPORT_ALL,
             EnhanceDatasetExportMode.EXPORT_ALL_RESUME,
-        ], "only support EXPORT_ALL|EXPORT_ALL_RESUME"
-        if cfg.dataset_export_mode == EnhanceDatasetExportMode.EXPORT_ALL_RESUME:
-            # only process EXPORT_ALL_RESUME mode here, other modes are processed in the super class
+            DatasetExportMode.EXPORT_SUCCEEDED_ONLY,
+            EnhanceDatasetExportMode.EXPORT_SUCCEEDED_ONLY_RESUME,
+        ], "only support EXPORT_ALL|EXPORT_ALL_RESUME|EXPORT_SUCCEEDED_ONLY|EXPORT_SUCCEEDED_ONLY_RESUME"
+        if cfg.dataset_export_mode in (
+            EnhanceDatasetExportMode.EXPORT_ALL_RESUME,
+            EnhanceDatasetExportMode.EXPORT_SUCCEEDED_ONLY_RESUME,
+        ):
+            # these modes share values with base DatasetExportMode members the parent class already handles
+            # (or aren't defined there at all), so we create the file handler ourselves here.
             self._dataset_file_handler = cfg.dataset_file_handler_class_type()
             self._dataset_file_handler.create(
                 os.path.join(cfg.dataset_export_dir_path, cfg.dataset_filename), resume=True
@@ -85,7 +91,13 @@ class StreamingRecorderManager(RecorderManager):
     def record_pre_step(self) -> None:
         self._env_steps_record += 1
         super().record_pre_step()
-        self.export_episodes(from_step=True)
+        if self.cfg.dataset_export_mode in (
+            DatasetExportMode.EXPORT_ALL,
+            EnhanceDatasetExportMode.EXPORT_ALL_RESUME,
+        ):
+            # only these modes stream-flush mid-episode; succeeded-only modes must hold the full
+            # episode in memory since success is only known at reset time (see export_episodes below)
+            self.export_episodes(from_step=True)
 
     def export_episodes(self, env_ids: Sequence[int] | None = None, from_step: bool = False) -> None:
         if len(self.active_terms) == 0:
@@ -114,6 +126,11 @@ class StreamingRecorderManager(RecorderManager):
                     self.cfg.dataset_export_mode == DatasetExportMode.EXPORT_ALL
                     or self.cfg.dataset_export_mode == EnhanceDatasetExportMode.EXPORT_ALL_RESUME
                 ):
+                    target_dataset_file_handler = self._dataset_file_handler
+                elif (
+                    self.cfg.dataset_export_mode == DatasetExportMode.EXPORT_SUCCEEDED_ONLY
+                    or self.cfg.dataset_export_mode == EnhanceDatasetExportMode.EXPORT_SUCCEEDED_ONLY_RESUME
+                ) and episode_succeeded:
                     target_dataset_file_handler = self._dataset_file_handler
                 if target_dataset_file_handler is not None:
                     write_mode = StreamWriteMode.APPEND if from_step else StreamWriteMode.LAST

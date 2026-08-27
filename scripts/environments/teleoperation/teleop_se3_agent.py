@@ -77,6 +77,11 @@ parser.add_argument("--quality", action="store_true", help="whether to enable qu
 parser.add_argument("--use_lerobot_recorder", action="store_true", help="whether to use lerobot recorder.")
 parser.add_argument("--lerobot_dataset_repo_id", type=str, default=None, help="Lerobot Dataset repository ID.")
 parser.add_argument("--lerobot_dataset_fps", type=int, default=30, help="Lerobot Dataset frames per second.")
+parser.add_argument(
+    "--print_state",
+    action="store_true",
+    help="Periodically print the robot joint state (converted to the shared -100..100 motor range) to stdout.",
+)
 
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
@@ -98,7 +103,20 @@ from isaaclab.envs import DirectRLEnv, ManagerBasedRLEnv
 from isaaclab.managers import DatasetExportMode, TerminationTermCfg
 from isaaclab_tasks.utils import parse_env_cfg
 from leisaac.enhance.managers import EnhanceDatasetExportMode, StreamingRecorderManager
+from leisaac.utils.constant import SINGLE_ARM_JOINT_NAMES
 from leisaac.utils.env_utils import dynamic_reset_gripper_effort_limit_sim
+from leisaac.utils.robot_utils import convert_leisaac_action_to_lerobot
+
+
+def print_robot_state(env, robot_name: str = "robot") -> None:
+    """Print the current joint_pos of `robot_name`, converted to the shared -100..100 motor range
+    (same convention used by convert_leisaac_action_to_lerobot / the real SO101Follower's get_observation)."""
+    robot = env.scene[robot_name]
+    joint_indices = [robot.data.joint_names.index(name) for name in SINGLE_ARM_JOINT_NAMES]
+    joint_pos_rad = robot.data.joint_pos[0:1, joint_indices]
+    motor_values = convert_leisaac_action_to_lerobot(joint_pos_rad)[0]
+    state_str = ", ".join(f"{name}={val:.2f}" for name, val in zip(SINGLE_ARM_JOINT_NAMES, motor_values))
+    print(f"[state] {state_str}", flush=True)
 
 
 class RateLimiter:
@@ -322,6 +340,7 @@ def main():  # noqa: C901
     current_recorded_demo_count = resume_recorded_demo_count
 
     start_record_state = False
+    step_count = 0
 
     interrupted = False
 
@@ -382,6 +401,9 @@ def main():  # noqa: C901
                             print("Start Recording!!!")
                         start_record_state = True
                     env.step(actions)
+                    step_count += 1
+                    if args_cli.print_state and step_count % args_cli.step_hz == 0:
+                        print_robot_state(env)
                 if rate_limiter:
                     rate_limiter.sleep(env)
             if interrupted:

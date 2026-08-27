@@ -57,7 +57,14 @@ def init_action_cfg(action_cfg, device):
             asset_name="robot",
             joint_names=["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"],
             body_name="gripper",
-            controller=mdp.DifferentialIKControllerCfg(command_type="pose", ik_method="dls", use_relative_mode=False),
+            # lambda_val raised from the "dls" default (0.01) to 0.04, matching
+            # so101_state_machine below. Default damping was too low: with mimic replay/generation
+            # driving the arm via IK-solved poses (rather than the originally recorded joint
+            # commands), the controller reacted too aggressively near-singularities/noisy targets,
+            # producing visible joint trembling and precision-grasp failures.
+            controller=mdp.DifferentialIKControllerCfg(
+                command_type="pose", ik_method="dls", use_relative_mode=False, ik_params={"lambda_val": 0.04}
+            ),
         )
         action_cfg.gripper_action = mdp.JointPositionActionCfg(
             asset_name="robot",

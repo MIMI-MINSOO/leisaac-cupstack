@@ -79,3 +79,8 @@ assets/robots/*
 
 # greenscreen
 greenscreen/*
+
+# debug camera renders (verify_scene.py, ad-hoc scene checks)
+debug_camera_frames/
+riser_check/
+zero_pose_render/

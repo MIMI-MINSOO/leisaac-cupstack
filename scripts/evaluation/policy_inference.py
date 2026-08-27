@@ -6,6 +6,8 @@ import multiprocessing
 if multiprocessing.get_start_method() != "spawn":
     multiprocessing.set_start_method("spawn", force=True)
 import argparse
+import json
+from pathlib import Path
 
 from isaaclab.app import AppLauncher
 
@@ -36,6 +38,18 @@ parser.add_argument("--policy_timeout_ms", type=int, default=15000, help="Timeou
 parser.add_argument("--policy_action_horizon", type=int, default=16, help="Action horizon of the policy.")
 parser.add_argument("--policy_language_instruction", type=str, default=None, help="Language instruction of the policy.")
 parser.add_argument("--policy_checkpoint_path", type=str, default=None, help="Checkpoint path of the policy.")
+parser.add_argument(
+    "--save_debug_frames",
+    action="store_true",
+    help="Dump every camera observation the policy sees to PNG. Off by default: a full eval run writes"
+    " thousands of files.",
+)
+parser.add_argument(
+    "--video_dir",
+    type=str,
+    default=None,
+    help="Write one front-camera MP4 per episode to this directory.",
+)
 
 
 # append AppLauncher cli args
@@ -130,7 +144,7 @@ def preprocess_obs_dict(obs_dict: dict, model_type: str, language_instruction: s
         raise ValueError(f"Model type {model_type} not supported")
 
 
-_DEBUG_FRAME_DIR = "/workspace/isaaclab/source/leisaac/debug_camera_frames"
+_DEBUG_FRAME_DIR = str(Path(__file__).resolve().parents[2] / "debug_camera_frames" / "inference")
 _debug_frame_idx = 0
 
 
@@ -151,6 +165,49 @@ def save_debug_camera_frames(obs_dict: dict, episode_count: int):
             image = (255 * image.clip(0, 1)).astype(np.uint8)
         Image.fromarray(image).save(f"{_DEBUG_FRAME_DIR}/ep{episode_count}_{_debug_frame_idx:04d}_{key}.png")
     _debug_frame_idx += 1
+
+
+class EpisodeVideoRecorder:
+    """Stream policy-camera frames to compact, human-viewable episode videos."""
+
+    def __init__(self, output_dir: str | None, fps: int):
+        self.output_dir = Path(output_dir).resolve() if output_dir else None
+        self.fps = fps
+        self.writer = None
+        self.episode = None
+        if self.output_dir:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+
+    def append(self, policy_obs: dict, episode: int):
+        if self.output_dir is None or "front" not in policy_obs:
+            return
+        import imageio.v2 as imageio
+        import numpy as np
+
+        if self.episode != episode:
+            self.close()
+            self.episode = episode
+            self.writer = imageio.get_writer(
+                self.output_dir / f"episode_{episode:03d}.mp4",
+                fps=self.fps,
+                codec="libx264",
+                quality=7,
+            )
+        frame = policy_obs["front"][0].detach().cpu().numpy()
+        if np.issubdtype(frame.dtype, np.floating):
+            frame = (255 * frame.clip(0, 1)).astype(np.uint8)
+        self.writer.append_data(frame)
+
+    def close(self):
+        if self.writer is not None:
+            self.writer.close()
+            self.writer = None
+
+    def write_summary(self, results: list[dict]):
+        if self.output_dir:
+            (self.output_dir / "results.json").write_text(
+                json.dumps(results, indent=2), encoding="utf-8"
+            )
 
 
 def main():
@@ -199,11 +256,15 @@ def main():
         else:
             raise ValueError(f"Task type {task_type} not supported when using GR00T N1.5 policy yet.")
 
+        camera_keys = [key for key, sensor in env.scene.sensors.items() if isinstance(sensor, Camera)]
+        # The marker checkpoints were trained with front followed by wrist. Scene declaration
+        # order is wrist/front, and silently swapping the views invalidates the evaluation.
+        camera_keys.sort(key=lambda key: ({"front": 0, "wrist": 1}.get(key, 2), key))
         policy = Gr00t16ServicePolicyClient(
             host=args_cli.policy_host,
             port=args_cli.policy_port,
             timeout_ms=args_cli.policy_timeout_ms,
-            camera_keys=[key for key, sensor in env.scene.sensors.items() if isinstance(sensor, Camera)],
+            camera_keys=camera_keys,
             modality_keys=modality_keys,
         )
 
@@ -247,6 +308,8 @@ def main():
 
     # record the results
     success_count, episode_count = 0, 1
+    episode_results = []
+    video_recorder = EpisodeVideoRecorder(args_cli.video_dir, args_cli.step_hz)
 
     # simulate environment
     while max_episode_count <= 0 or episode_count <= max_episode_count:
@@ -261,14 +324,17 @@ def main():
                     episode_count += 1
                     break
 
+                video_recorder.append(obs_dict["policy"], episode_count)
                 obs_dict = preprocess_obs_dict(obs_dict["policy"], model_type, args_cli.policy_language_instruction)
-                save_debug_camera_frames(obs_dict, episode_count)
+                if args_cli.save_debug_frames:
+                    save_debug_camera_frames(obs_dict, episode_count)
                 actions = policy.get_action(obs_dict).to(env.device)
                 for i in range(min(args_cli.policy_action_horizon, actions.shape[0])):
                     action = actions[i, :, :]
                     if env.cfg.dynamic_reset_gripper_effort_limit:
                         dynamic_reset_gripper_effort_limit_sim(env, task_type)
                     obs_dict, _, reset_terminated, reset_time_outs, _ = env.step(action)
+                    video_recorder.append(obs_dict["policy"], episode_count)
                     if reset_terminated[0]:
                         success = True
                         break
@@ -281,15 +347,21 @@ def main():
                 print(f"[Evaluation] Episode {episode_count} is successful!")
                 episode_count += 1
                 success_count += 1
+                episode_results.append({"episode": episode_count - 1, "success": True})
+                video_recorder.close()
                 break
             if time_out:
                 print(f"[Evaluation] Episode {episode_count} timed out!")
                 episode_count += 1
+                episode_results.append({"episode": episode_count - 1, "success": False})
+                video_recorder.close()
                 break
         print(
             f"[Evaluation] now success rate: {success_count / (episode_count - 1)} "
             f" [{success_count}/{episode_count - 1}]"
         )
+    video_recorder.close()
+    video_recorder.write_summary(episode_results)
     print(
         f"[Evaluation] Final success rate: {success_count / max_episode_count:.3f} "
         f" [{success_count}/{max_episode_count}]"
